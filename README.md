@@ -5,7 +5,7 @@ durable agent installation, persists its rotating credentials explicitly, and
 reconstructs workspace state in a fresh conversation.
 
 ```sh
-go install github.com/canter0/canter-cli@latest
+go install github.com/canter0/canter-cli/cmd/canter@latest
 
 canter discover
 canter connect --env-file .canter/agent.env --name 'Codex on my Mac'
