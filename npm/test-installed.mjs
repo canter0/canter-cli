@@ -14,12 +14,15 @@ const run = (args) =>
 const version = run(["version"]);
 assert.equal(version.error, undefined);
 assert.equal(version.status, 0);
-assert.equal(version.stdout.trim(), "0.1.1");
+assert.equal(version.stdout.trim(), "0.2.0");
 
 const help = run(["help"]);
 assert.equal(help.status, 0);
 assert.match(help.stdout, /connect/);
 assert.match(help.stdout, /bootstrap/);
+for (const command of ["auth whoami", "sandbox list", "ci status", "ci inspect"]) {
+  assert.ok(help.stdout.includes(command), `help is missing ${command}`);
+}
 assert.doesNotMatch(help.stdout, /operator/i);
 assert.doesNotMatch(help.stdout, /canter (apply|destroy|host)/);
 

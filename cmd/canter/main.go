@@ -18,7 +18,7 @@ import (
 	canter "github.com/canter0/canter-sdk-go"
 )
 
-const version = "0.1.1"
+const version = "0.2.0"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -48,8 +48,10 @@ func run(args []string) error {
 		})
 	case "bootstrap":
 		return authenticated("bootstrap", args[1:], func(ctx context.Context, client *canter.Client, token string) (any, error) {
-			return client.Bootstrap(ctx, token)
+			return client.BootstrapDocument(ctx, token)
 		})
+	case "auth", "ci", "sandbox":
+		return inspectCommand(args[0], args[1:])
 	case "mcp":
 		return mcpConfig(args[1:])
 	case "help", "--help", "-h":
@@ -65,12 +67,16 @@ func usage() {
 	fmt.Println(`Canter CLI
 
 Usage:
-  canter discover  [--api-url https://canter.dev]
-  canter connect   --env-file PATH [--name NAME] [--harness NAME]
-  canter refresh   --env-file PATH
-  canter whoami    --env-file PATH
-  canter bootstrap --env-file PATH
-  canter mcp       --env-file PATH
+  canter discover      [--api-url https://canter.dev]
+  canter connect       --env-file PATH [--name NAME] [--harness NAME]
+  canter refresh       --env-file PATH
+  canter whoami        --env-file PATH
+  canter bootstrap     --env-file PATH
+  canter mcp           --env-file PATH
+  canter auth whoami   [--env-file PATH]
+  canter sandbox list  [--workspace ID] [--env-file PATH]
+  canter ci status     --workspace ID [--env-file PATH] [--access-token TOKEN]
+  canter ci inspect    --workspace ID --job ID [--env-file PATH] [--access-token TOKEN]
   canter version
 
 The CLI exposes only Canter's provider-neutral agent boundary. It cannot
