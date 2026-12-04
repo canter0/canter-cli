@@ -1,0 +1,38 @@
+{
+  "name": "@canter/cli",
+  "version": "0.2.0",
+  "description": "The public, provider-neutral Canter CLI for agent installations",
+  "type": "module",
+  "bin": {
+    "canter": "bin/canter.mjs"
+  },
+  "files": [
+    "bin",
+    "native"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "os": [
+    "darwin",
+    "linux",
+    "win32"
+  ],
+  "cpu": [
+    "x64",
+    "arm64"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/canter0/canter-cli.git",
+    "directory": "npm"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "scripts": {
+    "prepack": "node build.mjs"
+  }
+}
