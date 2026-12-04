@@ -12,3 +12,52 @@ jobs:
           go-version-file: go.mod
       - run: go test ./...
       - run: go vet ./...
+
+  npm-package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Pack the npm distribution
+        id: pack
+        working-directory: npm
+        run: |
+          ARTIFACTS="$RUNNER_TEMP/canter-cli-package"
+          mkdir -p "$ARTIFACTS"
+          npm pack --pack-destination "$ARTIFACTS"
+          echo "path=$(ls "$ARTIFACTS"/canter-cli-*.tgz)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packed-cli
+          path: ${{ steps.pack.outputs.path }}
+          retention-days: 2
+
+  npm-consumer:
+    needs: npm-package
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: packed-cli
+          path: packed
+      - name: Install the packed CLI and run the smoke test
+        shell: bash
+        run: |
+          TGZ=$(node -p 'require("node:path").resolve("packed",require("node:fs").readdirSync("packed")[0])')
+          CONSUMER=$(mktemp -d)
+          cd "$CONSUMER"
+          npm init -y >/dev/null && npm install --ignore-scripts --no-audit --no-fund "$TGZ"
+          node "$GITHUB_WORKSPACE/npm/test-installed.mjs"
