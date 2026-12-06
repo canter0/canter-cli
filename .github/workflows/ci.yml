@@ -1,5 +1,9 @@
 name: ci
-on: [push, pull_request]
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
 permissions:
   contents: read
 jobs:
@@ -7,57 +11,112 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
       - run: go test ./...
       - run: go vet ./...
 
-  npm-package:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-      - name: Pack the npm distribution
-        id: pack
-        working-directory: npm
-        run: |
-          ARTIFACTS="$RUNNER_TEMP/canter-cli-package"
-          mkdir -p "$ARTIFACTS"
-          npm pack --pack-destination "$ARTIFACTS"
-          echo "path=$(ls "$ARTIFACTS"/canter-cli-*.tgz)" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: packed-cli
-          path: ${{ steps.pack.outputs.path }}
-          retention-days: 2
-
-  npm-consumer:
-    needs: npm-package
-    runs-on: ${{ matrix.os }}
+  native:
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        include:
+          - {os: linux, arch: amd64, runner: ubuntu-24.04}
+          - {os: linux, arch: arm64, runner: ubuntu-24.04-arm}
+          - {os: darwin, arch: amd64, runner: macos-15-intel}
+          - {os: darwin, arch: arm64, runner: macos-15}
+          - {os: windows, arch: amd64, runner: windows-2025}
+          - {os: windows, arch: arm64, runner: windows-11-arm}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v6
         with:
-          node-version: 22
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.8'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Package the native release archive
+        shell: bash
+        run: python scripts/package_release.py '${{ matrix.os }}' '${{ matrix.arch }}'
+      - name: Smoke the installed archive
+        shell: bash
+        env:
+          CANTER_SMOKE_BIN_DIR: ${{ runner.temp }}/canter-smoke
+        run: go test -count=1 -run '^TestInstalledCLI$' ./cmd/canter
+      - uses: actions/upload-artifact@v4
+        with:
+          name: canter-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/canter-assets/*
+          if-no-files-found: error
+
+  draft:
+    needs: [test, native]
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'canter0/canter-cli'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: draft-${{ github.ref_name }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: packed-cli
-          path: packed
-      - name: Install the packed CLI and run the smoke test
+          pattern: canter-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/canter-candidate
+      - name: Create the draft release and verify its assets
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          ASSETS: ${{ runner.temp }}/canter-candidate
+          GH_REPO: ${{ github.repository }}
         run: |
-          TGZ=$(node -p 'require("node:path").resolve("packed",require("node:fs").readdirSync("packed")[0])')
-          CONSUMER=$(mktemp -d)
-          cd "$CONSUMER"
-          npm init -y >/dev/null && npm install --ignore-scripts --no-audit --no-fund "$TGZ"
-          node "$GITHUB_WORKSPACE/npm/test-installed.mjs"
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          commit=$(git rev-parse "refs/tags/$TAG^{commit}")
+          [[ "$commit" == "$(git rev-parse HEAD)" ]]
+          git merge-base --is-ancestor "$commit" refs/remotes/origin/main
+          cd "$ASSETS"
+          version=${TAG#v}
+          files=()
+          for os in darwin linux windows; do
+            extension=tar.gz
+            if [[ "$os" == windows ]]; then extension=zip; fi
+            for arch in amd64 arm64; do
+              files+=("canter_${version}_${os}_${arch}.${extension}")
+            done
+          done
+          shopt -s nullglob dotglob
+          actual=(*)
+          [[ ${#actual[@]} -eq ${#files[@]} ]]
+          for file in "${files[@]}"; do
+            [[ -f "$file" && ! -L "$file" ]]
+          done
+          LC_ALL=C sha256sum "${files[@]}" > SHA256SUMS
+          release_count=$(gh api --paginate --slurp "repos/$GH_REPO/releases" | jq -ce --arg tag "$TAG" '[.[][] | select(.tag_name == $tag)] | length')
+          [[ "$release_count" == 0 ]]
+          gh release create "$TAG" "${files[@]}" SHA256SUMS --repo "$GH_REPO" --verify-tag --draft --title "Canter CLI $TAG" --generate-notes
+          assets=$(gh api --paginate --slurp "repos/$GH_REPO/releases" | jq -ce --arg tag "$TAG" '[.[][] | select(.tag_name == $tag)] | if length == 1 and .[0].draft then .[0].assets else error("expected one draft release") end')
+          expected=$(printf '%s\n' "${files[@]}" SHA256SUMS | LC_ALL=C sort)
+          names=$(jq -r '.[].name' <<<"$assets" | LC_ALL=C sort)
+          [[ "$names" == "$expected" ]]
+          for name in "${files[@]}" SHA256SUMS; do
+            id=$(jq -r --arg name "$name" '.[] | select(.name == $name) | .id' <<<"$assets")
+            state=$(jq -r --arg name "$name" '.[] | select(.name == $name) | .state' <<<"$assets")
+            [[ "$id" =~ ^[0-9]+$ && "$state" == uploaded ]]
+            download=$(mktemp)
+            gh api -H 'Accept: application/octet-stream' "repos/$GH_REPO/releases/assets/$id" > "$download"
+            cmp "$download" "$name"
+            rm -f "$download"
+          done

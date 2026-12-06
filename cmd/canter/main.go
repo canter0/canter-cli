@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -18,10 +19,10 @@ import (
 	canter "github.com/canter0/canter-sdk-go"
 )
 
-const version = "0.2.0"
+const version = "0.2.1"
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
+	if err := run(os.Args[1:]); err != nil && !errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintln(os.Stderr, "canter:", err)
 		os.Exit(1)
 	}
@@ -33,7 +34,7 @@ func run(args []string) error {
 		return errors.New("a command is required")
 	}
 	switch args[0] {
-	case "version":
+	case "version", "--version":
 		fmt.Println(version)
 		return nil
 	case "discover":
@@ -77,7 +78,7 @@ Usage:
   canter sandbox list  [--workspace ID] [--env-file PATH]
   canter ci status     --workspace ID [--env-file PATH] [--access-token TOKEN]
   canter ci inspect    --workspace ID --job ID [--env-file PATH] [--access-token TOKEN]
-  canter version
+  canter version       (or --version)
 
 The CLI exposes only Canter's provider-neutral agent boundary. It cannot
 authorize its own Changes or call raw infrastructure providers.`)
@@ -216,12 +217,20 @@ func mcpConfig(args []string) error {
 
 func discover(args []string) error {
 	fs := flag.NewFlagSet("discover", flag.ContinueOnError)
-	api := fs.String("api-url", envOr("CANTER_API_URL", "https://canter.dev"), "Canter website origin")
+	api := fs.String("api-url", "", "Canter website or API URL (default: CANTER_API_URL or https://canter.dev)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if !flagSet(fs, "api-url") {
+		*api = envOr("CANTER_API_URL", "https://canter.dev")
+	}
+	parsed, err := url.Parse(strings.TrimSpace(*api))
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" || parsed.User != nil || parsed.ForceQuery || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return errors.New("Canter URL must be an absolute http or https URL without credentials, query, or fragment")
+	}
+	endpoint := url.URL{Scheme: parsed.Scheme, Host: parsed.Host, Path: "/.well-known/canter"}
 	client := &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	request, err := http.NewRequest(http.MethodGet, strings.TrimRight(*api, "/")+"/.well-known/canter", nil)
+	request, err := http.NewRequest(http.MethodGet, endpoint.String(), nil)
 	if err != nil {
 		return err
 	}
