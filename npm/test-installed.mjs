@@ -4,6 +4,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 
 // Exercise the real installed shim: the cmd shim on Windows, the posix
 // symlink elsewhere — never Git Bash's view of .bin on Windows.
@@ -11,16 +12,17 @@ const exe = process.platform === "win32" ? ".\\node_modules\\.bin\\canter.cmd" :
 const run = (args) =>
   spawnSync(exe, args, { shell: process.platform === "win32", encoding: "utf8" });
 
+const expectedVersion = JSON.parse(readFileSync("node_modules/@canter/cli/package.json", "utf8")).version;
 const version = run(["version"]);
 assert.equal(version.error, undefined);
 assert.equal(version.status, 0);
-assert.equal(version.stdout.trim(), "0.2.0");
+assert.equal(version.stdout.trim(), expectedVersion);
 
 const help = run(["help"]);
 assert.equal(help.status, 0);
 assert.match(help.stdout, /connect/);
 assert.match(help.stdout, /bootstrap/);
-for (const command of ["auth whoami", "sandbox list", "ci status", "ci inspect"]) {
+for (const command of ["auth whoami", "sandbox list", "ci status", "ci inspect", "login", "logout"]) {
   assert.ok(help.stdout.includes(command), `help is missing ${command}`);
 }
 assert.doesNotMatch(help.stdout, /operator/i);

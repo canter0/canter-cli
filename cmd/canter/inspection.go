@@ -124,19 +124,58 @@ func selectToken(values map[string]string) (token string, personal bool, err err
 		}
 		return candidate.token, candidate.personal, nil
 	}
-	return "", false, errors.New("provide CANTER_API_KEY or an agent token (ambient or in the env file)")
+	return "", false, fmt.Errorf("provide CANTER_API_KEY or an agent token (ambient or in the env file): %w", errNoInspectionToken)
+}
+
+// storedCLILogin loads the stored browser login used as the final fallback
+// when no ambient, env-file, or flag token was configured. A missing file
+// reports the same no-token condition so callers keep one error path.
+func storedCLILogin(configDir string) (*cliLoginFile, error) {
+	cfg, _, err := loadCLILogin(configDir)
+	if err != nil {
+		return nil, err
+	}
+	if cfg == nil {
+		return nil, errNoInspectionToken
+	}
+	if !cfg.ExpiresAt.IsZero() && !time.Now().Before(cfg.ExpiresAt) {
+		return nil, errors.New("the stored Canter CLI login expired; run canter login again")
+	}
+	return cfg, nil
+}
+
+// useStoredCLILogin binds the saved credential to its own recorded API URL.
+// Any explicit URL source (flag, env file, ambient) must name that same
+// deployment, or the saved token would be sent somewhere it was not issued
+// for. The returned client is the one callers must use.
+func useStoredCLILogin(client *canter.Client, apiFlag string, values map[string]string, configDir string) (*canter.Client, string, error) {
+	saved, err := storedCLILogin(configDir)
+	if err != nil {
+		return nil, "", err
+	}
+	bound, err := canter.New(saved.APIURL, nil)
+	if err != nil {
+		return nil, "", errors.New("stored Canter CLI login has an invalid API URL; run canter login again")
+	}
+	if (strings.TrimSpace(apiFlag) != "" || strings.TrimSpace(values["CANTER_API_URL"]) != "" || strings.TrimSpace(os.Getenv("CANTER_API_URL")) != "") && client.BaseURL() != bound.BaseURL() {
+		return nil, "", errors.New("the stored Canter CLI login belongs to a different API URL; run canter login for this deployment")
+	}
+	return bound, saved.Token, nil
 }
 
 // inspectFlags registers the shared flags for the new read commands with
 // empty defaults so --help and parse errors never print ambient env values.
-func inspectFlags(fs *flag.FlagSet) (*string, *string) {
+func inspectFlags(fs *flag.FlagSet) (*string, *string, *string) {
 	api := fs.String("api-url", "", "Canter control-plane URL")
 	env := fs.String("env-file", "", "explicit credential file")
-	return api, env
+	configDir := fs.String("config-dir", "", "override the CLI login credential directory")
+	return api, env, configDir
 }
 
 // inspectClient resolves the API URL as explicit flag > env file >
-// CANTER_API_URL ambient > hosted default, then builds the SDK client.
+// CANTER_API_URL ambient > hosted default, then builds the SDK client. The
+// stored login never influences the endpoint; the saved credential is bound
+// to its recorded URL separately by useStoredCLILogin.
 func inspectClient(apiFlag, envPath string) (*canter.Client, map[string]string, error) {
 	values, err := readEnv(envPath)
 	if err != nil {
@@ -158,7 +197,7 @@ func inspectClient(apiFlag, envPath string) (*canter.Client, map[string]string, 
 
 func inspectAuthWhoami(args []string) error {
 	fs := flag.NewFlagSet("auth whoami", flag.ContinueOnError)
-	api, env := inspectFlags(fs)
+	api, env, configDir := inspectFlags(fs)
 	if err := parseInspect(fs, args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -170,13 +209,21 @@ func inspectAuthWhoami(args []string) error {
 		return err
 	}
 	// Personal keys only: ambient CANTER_API_KEY, then the env file. An
-	// installation token must never call /v1/me.
+	// installation token must never call /v1/me. With neither configured,
+	// fall back to the stored browser login.
 	token := ambientPersonal()
 	if token == "" {
 		token = strings.TrimSpace(values["CANTER_API_KEY"])
 	}
 	if token == "" {
-		return errors.New("provide a personal CANTER_API_KEY (ambient or in the env file)")
+		var storedErr error
+		client, token, storedErr = useStoredCLILogin(client, *api, values, *configDir)
+		if storedErr != nil {
+			if errors.Is(storedErr, errNoInspectionToken) {
+				return errors.New("provide a personal CANTER_API_KEY (ambient or in the env file) or run canter login")
+			}
+			return storedErr
+		}
 	}
 	if err := printable(token); err != nil {
 		return err
@@ -192,7 +239,7 @@ func inspectAuthWhoami(args []string) error {
 
 func inspectSandboxList(args []string) error {
 	fs := flag.NewFlagSet("sandbox list", flag.ContinueOnError)
-	api, env := inspectFlags(fs)
+	api, env, configDir := inspectFlags(fs)
 	workspace := fs.String("workspace", "", "workspace ID (falls back to CANTER_WORKSPACE_ID or the env file)")
 	if err := parseInspect(fs, args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -205,6 +252,17 @@ func inspectSandboxList(args []string) error {
 		return err
 	}
 	token, personal, err := selectToken(values)
+	if errors.Is(err, errNoInspectionToken) {
+		// Every ambient/env-file token source was empty; the stored browser
+		// login is a human credential with the same workspace requirement.
+		var storedErr error
+		client, token, storedErr = useStoredCLILogin(client, *api, values, *configDir)
+		if storedErr != nil {
+			return storedErr
+		}
+		personal = true
+		err = nil
+	}
 	if err != nil {
 		return err
 	}
@@ -243,7 +301,7 @@ func inspectCI(args []string, detail bool) error {
 		name = "ci inspect"
 	}
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	api, env := inspectFlags(fs)
+	api, env, configDir := inspectFlags(fs)
 	workspace := fs.String("workspace", "", "workspace ID (required)")
 	var job *string
 	if detail {
@@ -286,6 +344,14 @@ func inspectCI(args []string, detail bool) error {
 	} else {
 		var err error
 		token, _, err = selectToken(values)
+		if errors.Is(err, errNoInspectionToken) {
+			var storedErr error
+			client, token, storedErr = useStoredCLILogin(client, *api, values, *configDir)
+			if storedErr != nil {
+				return storedErr
+			}
+			err = nil
+		}
 		if err != nil {
 			return err
 		}
