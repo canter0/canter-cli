@@ -19,7 +19,7 @@ import (
 	canter "github.com/canter0/canter-sdk-go"
 )
 
-const version = "0.3.0"
+const version = "0.4.0"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil && !errors.Is(err, flag.ErrHelp) {
