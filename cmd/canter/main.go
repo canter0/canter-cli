@@ -19,7 +19,7 @@ import (
 	canter "github.com/canter0/canter-sdk-go"
 )
 
-const version = "0.3.0"
+const version = "0.4.0"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil && !errors.Is(err, flag.ErrHelp) {
@@ -41,6 +41,8 @@ func run(args []string) error {
 		return discover(args[1:])
 	case "connect":
 		return connect(args[1:])
+	case "vps":
+		return vpsCommand(args[1:])
 	case "refresh":
 		return refresh(args[1:])
 	case "whoami":
@@ -82,12 +84,13 @@ Usage:
   canter logout        [--api-url URL]
   canter auth whoami   [--env-file PATH]
   canter sandbox list  [--workspace ID] [--env-file PATH]
+  canter vps connect   VPS_ID
   canter ci status     --workspace ID [--env-file PATH] [--access-token TOKEN]
   canter ci inspect    --workspace ID --job ID [--env-file PATH] [--access-token TOKEN]
   canter version
 
-The CLI exposes only Canter's provider-neutral agent boundary. It cannot
-authorize its own Changes or call raw infrastructure providers.`)
+VPS access uses your browser login and a device key kept on this computer.
+The CLI cannot approve Changes or call raw infrastructure providers.`)
 }
 
 func common(fs *flag.FlagSet) (*string, *string) {

@@ -22,7 +22,7 @@ const help = run(["help"]);
 assert.equal(help.status, 0);
 assert.match(help.stdout, /connect/);
 assert.match(help.stdout, /bootstrap/);
-for (const command of ["auth whoami", "sandbox list", "ci status", "ci inspect", "login", "logout"]) {
+for (const command of ["auth whoami", "sandbox list", "ci status", "ci inspect", "login", "logout", "vps connect"]) {
   assert.ok(help.stdout.includes(command), `help is missing ${command}`);
 }
 assert.doesNotMatch(help.stdout, /operator/i);
