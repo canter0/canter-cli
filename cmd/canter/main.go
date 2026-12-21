@@ -24,6 +24,10 @@ const version = "0.4.0"
 func main() {
 	if err := run(os.Args[1:]); err != nil && !errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintln(os.Stderr, "canter:", err)
+		var exitErr sandboxExitError
+		if errors.As(err, &exitErr) && exitErr.code >= 1 && exitErr.code <= 255 {
+			os.Exit(exitErr.code)
+		}
 		os.Exit(1)
 	}
 }
@@ -84,6 +88,7 @@ Usage:
   canter logout        [--api-url URL]
   canter auth whoami   [--env-file PATH]
   canter sandbox list  [--workspace ID] [--env-file PATH]
+  canter sandbox help  Create, run, follow, stop, sleep, wake and delete sandboxes
   canter vps connect   VPS_ID
   canter ci status     --workspace ID [--env-file PATH] [--access-token TOKEN]
   canter ci inspect    --workspace ID --job ID [--env-file PATH] [--access-token TOKEN]
