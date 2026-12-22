@@ -25,7 +25,7 @@ import zipfile
 from pathlib import Path
 
 SDK_MODULE = 'github.com/canter0/canter-sdk-go'
-SDK_PIN = 'v0.2.1-0.20261221201709-0a459b8f4056'
+SDK_PIN = 'v0.3.0'
 OPERATING_SYSTEMS = ('darwin', 'linux', 'windows')
 ARCHITECTURES = ('amd64', 'arm64')
 SEMVER = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+')
