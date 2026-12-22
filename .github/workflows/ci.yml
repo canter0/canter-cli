@@ -94,7 +94,7 @@ jobs:
         shell: bash
         env:
           CANTER_SMOKE_BIN_DIR: ${{ runner.temp }}/canter-smoke
-        run: go test -count=1 -run '^(TestInstalledCLI|TestInstalledBinaryEndToEnd)$' ./cmd/canter
+        run: go test -count=1 -run '^(TestInstalledCLI|TestInstalledBinaryEndToEnd|TestInstalledSandbox)$' ./cmd/canter
       - uses: actions/upload-artifact@v4
         with:
           name: canter-${{ matrix.os }}-${{ matrix.arch }}

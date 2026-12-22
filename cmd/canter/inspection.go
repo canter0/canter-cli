@@ -12,9 +12,8 @@ import (
 	canter "github.com/canter0/canter-sdk-go"
 )
 
-// inspectCommand routes the read-only inspection groups: auth whoami,
-// sandbox list, ci status and ci inspect. These commands only read through the
-// provider-neutral agent boundary; they cannot mutate anything.
+// inspectCommand routes inspection groups plus the deliberately scoped
+// sandbox lifecycle commands. Sandbox list and CI remain read-only.
 func inspectCommand(group string, args []string) error {
 	if len(args) == 0 {
 		inspectUsage(group)
@@ -30,6 +29,8 @@ func inspectCommand(group string, args []string) error {
 		return inspectAuthWhoami(args[1:])
 	case "sandbox/list":
 		return inspectSandboxList(args[1:])
+	case "sandbox/create", "sandbox/get", "sandbox/run", "sandbox/job", "sandbox/stop", "sandbox/sleep", "sandbox/wake", "sandbox/delete":
+		return sandboxCommand(sub, args[1:])
 	case "ci/status":
 		return inspectCI(args[1:], false)
 	case "ci/inspect":
@@ -48,12 +49,7 @@ func inspectUsage(group string) {
 Print the account identity (GET /v1/me) for a personal API key selected from
 ambient CANTER_API_KEY or the env file. Installation tokens are never used.`)
 	case "sandbox":
-		fmt.Println(`Usage:
-  canter sandbox list [--workspace ID] [--api-url URL] [--env-file PATH]
-
-Print the workspace sandbox listing. The workspace comes from --workspace,
-then CANTER_WORKSPACE_ID, then the env file. An agent installation token can
-infer it from the installation; a personal API key requires a workspace.`)
+		sandboxHelp()
 	case "ci":
 		fmt.Println(`Usage:
   canter ci status  --workspace ID [--api-url URL] [--env-file PATH] [--access-token TOKEN]
